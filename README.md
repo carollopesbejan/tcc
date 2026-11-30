@@ -3,7 +3,7 @@
 Monorepo com:
 
 - `backend-api/` – API REST em Python (FastAPI + SQLite)
-- `frontend-app/` – app React Native com Expo (SDK 54, expo-router)
+- `frontend-app/` – app React Native com Expo (SDK 57, expo-router)
 
 ## 1. Rodar a API (no computador)
 
@@ -42,4 +42,4 @@ A tela **Perfil** mostra qual endereço de API está sendo usado e se a conexão
 ### Problemas comuns
 
 - **"Sem conexão com o servidor"**: confira se a API está rodando com `--host 0.0.0.0`, se o celular está no mesmo Wi-Fi e se o firewall do computador libera a porta 8000 (`sudo ufw allow 8000`).
-- **Expo Go diz que o projeto é incompatível**: o projeto usa o SDK 54; a versão do Expo Go instalada precisa suportar esse SDK.
+- **Expo Go diz que o projeto é incompatível**: o projeto usa o SDK 57; atualize o Expo Go na loja de aplicativos.
