@@ -1,8 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { SafeAreaView, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, { FadeInDown, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { Flame, Star, CheckCircle } from 'lucide-react-native';
+
+import { BOTTOM_NAV_SPACE, BottomNavigation } from '@/components/bottom-navigation';
+import { useFoodItems } from '@/hooks/use-food-items';
+import { FoodItem } from '@/lib/api';
+import { getDaysUntilExpiry } from '@/lib/expiry';
+import { STREAK_DAYS } from '@/lib/user';
 
 const COLORS = {
   background: '#1C2833',
@@ -15,19 +22,13 @@ const COLORS = {
 };
 
 export default function StreakScreen() {
-  const [streak, setStreak] = useState<number>(17);
-  const [items, setItems] = useState<any[]>([]);
-  const [expiredCount, setExpiredCount] = useState<number>(0);
-
-  useEffect(() => {
-    // TODO: Substituir por fetch real quando DB estiver pronto
-    setStreak(14);
-    setItems([]);
-    setExpiredCount(0);
-  }, []);
+  // A ofensiva ainda é um valor fixo (ver src/lib/user.ts); os itens vêm da API
+  const streak = STREAK_DAYS;
+  const { items } = useFoodItems();
+  const expiredCount = items.filter((i) => getDaysUntilExpiry(i.expiryDate) < 0).length;
 
   return (
-    <SafeAreaView style={styles.screen}>
+    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
       <Animated.ScrollView 
         entering={FadeInDown.duration(400).springify()}
         contentContainerStyle={styles.scrollContent}
@@ -38,6 +39,8 @@ export default function StreakScreen() {
         <LevelCard streak={streak} />
         <AchievementsSection streak={streak} expiredCount={expiredCount} items={items} />
       </Animated.ScrollView>
+
+      <BottomNavigation />
     </SafeAreaView>
   );
 }
@@ -152,7 +155,7 @@ function LevelCard({ streak }: { streak: number }) {
   );
 }
 
-function AchievementsSection({ streak, expiredCount, items }: { streak: number; expiredCount: number; items: any[] }) {
+function AchievementsSection({ streak, expiredCount, items }: { streak: number; expiredCount: number; items: FoodItem[] }) {
   const rawAchievements = [
     { emoji: "🔥", label: "Primeira chama", desc: "1 dia consecutivo", target: 1, current: streak, unlocked: streak >= 1 },
     { emoji: "⚡", label: "Semana perfeita", desc: "7 dias seguidos", target: 7, current: streak, unlocked: streak >= 7 },
@@ -213,7 +216,7 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 16,
     paddingTop: 24,
-    paddingBottom: 100,
+    paddingBottom: BOTTOM_NAV_SPACE,
     gap: 20,
   },
   header: {
@@ -223,12 +226,10 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: '900',
     color: COLORS.white,
-    fontFamily: 'Nunito',
   },
   subtitle: {
     fontSize: 14,
     color: COLORS.muted,
-    fontFamily: 'Nunito',
     marginTop: 4,
   },
   bigCard: {
@@ -257,14 +258,12 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '800',
     color: COLORS.white,
-    fontFamily: 'Nunito',
     textAlign: 'center',
     marginBottom: 8,
   },
   zeroStreakSub: {
     fontSize: 14,
     color: 'rgba(255,255,255,0.7)',
-    fontFamily: 'Nunito',
     textAlign: 'center',
   },
   streakLabelWrap: {
@@ -279,7 +278,6 @@ const styles = StyleSheet.create({
     color: 'rgba(130,224,170,0.8)',
     fontSize: 14,
     fontWeight: '700',
-    fontFamily: 'Nunito',
   },
   streakCounterRow: {
     flexDirection: 'row',
@@ -291,14 +289,12 @@ const styles = StyleSheet.create({
     fontSize: 72,
     fontWeight: '900',
     color: COLORS.white,
-    fontFamily: 'Nunito',
     lineHeight: 80,
   },
   streakUnit: {
     fontSize: 24,
     fontWeight: '700',
     color: 'rgba(130,224,170,0.60)',
-    fontFamily: 'Nunito',
   },
   weekStrip: {
     flexDirection: 'row',
@@ -333,7 +329,6 @@ const styles = StyleSheet.create({
   dayInitial: {
     fontSize: 10,
     color: COLORS.muted,
-    fontFamily: 'Nunito',
     fontWeight: '700',
   },
   dayInitialActive: {
@@ -359,18 +354,15 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '900',
     color: COLORS.white,
-    fontFamily: 'Nunito',
   },
   levelSub: {
     fontSize: 12,
     color: COLORS.muted,
-    fontFamily: 'Nunito',
   },
   progressLabel: {
     fontSize: 12,
     fontWeight: '700',
     color: COLORS.primary,
-    fontFamily: 'Nunito',
   },
   xpTrack: {
     height: 12,
@@ -395,7 +387,6 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '900',
     color: COLORS.white,
-    fontFamily: 'Nunito',
   },
   achievementsGrid: {
     flexDirection: 'row',
@@ -428,12 +419,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '900',
     color: COLORS.white,
-    fontFamily: 'Nunito',
   },
   achDesc: {
     fontSize: 10,
     color: COLORS.muted,
-    fontFamily: 'Nunito',
   },
   unlockedRow: {
     flexDirection: 'row',
@@ -445,7 +434,6 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
     color: COLORS.primary,
-    fontFamily: 'Nunito',
   },
   progressRow: {
     marginTop: 4,
@@ -454,6 +442,5 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
     color: COLORS.muted,
-    fontFamily: 'Nunito',
   },
 });

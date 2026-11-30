@@ -1,0 +1,12 @@
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Banco local (gerado automaticamente pela API)
+backend-api/*.db
+
+# Node / Expo
+node_modules/
+.expo/

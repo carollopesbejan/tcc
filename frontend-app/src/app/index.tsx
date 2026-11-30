@@ -1,31 +1,18 @@
-import { Link } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Link } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect, useState } from 'react';
-import {
-  Pressable,
-  SafeAreaView,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import React, { useMemo } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
-// 🔴 COLOQUE SUA URL DO CODESPACES AQUI (Sem a barra / no final)
-const API_BASE_URL = 'http://192.168.0.125:8000';
+import { BOTTOM_NAV_SPACE, BottomNavigation } from '@/components/bottom-navigation';
+import { ErrorBanner } from '@/components/error-banner';
+import { useFoodItems } from '@/hooks/use-food-items';
+import { FoodItem as APIFoodItem } from '@/lib/api';
+import { getDaysUntilExpiry } from '@/lib/expiry';
+import { STREAK_DAYS, USER, getGreeting } from '@/lib/user';
 
 type FoodStatus = 'ok' | 'urgent' | 'expired';
-
-type APIFoodItem = {
-  id?: number;
-  name: string;
-  category: string;
-  location: string;
-  quantity: number;
-  unit: string;
-  expiryDate: string;
-  emoji: string;
-};
 
 type FoodItem = {
   id: string;
@@ -80,14 +67,6 @@ const LOCATION_CONFIG: Record<string, { title: string; emoji: string; cardColor:
 
 // --- HELPER FUNCTIONS ---
 
-const getDaysUntilExpiry = (dateString: string): number => {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const expiry = new Date(dateString);
-  const diffTime = expiry.getTime() - today.getTime();
-  return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-};
-
 const getStatus = (days: number): FoodStatus => {
   if (days < 0) return 'expired';
   if (days <= 3) return 'urgent';
@@ -96,84 +75,57 @@ const getStatus = (days: number): FoodStatus => {
 
 // --- MAIN COMPONENT ---
 
-export default function HomeScreen() {
-  const [apiItems, setApiItems] = useState<APIFoodItem[]>([]);
-  const [statusSummary, setStatusSummary] = useState({ ok: 0, urgent: 0, expired: 0 });
-  const [storageSections, setStorageSections] = useState<StorageSectionData[]>([]);
+type StatusSummary = { ok: number; urgent: number; expired: number };
 
-  useEffect(() => {
-    fetchItems();
-  }, []);
+function buildDashboard(items: APIFoodItem[]) {
+  const summary: StatusSummary = { ok: 0, urgent: 0, expired: 0 };
+  const groupedByLocation: Record<string, APIFoodItem[]> = {};
 
-  const fetchItems = async () => {
-    try {
-      const response = await fetch(`${API_BASE_URL}/items`);
-      const data = await response.json();
-      setApiItems(data);
-      processItems(data);
-    } catch (error) {
-      console.error('Erro ao buscar itens:', error);
-    }
-  };
+  items.forEach((item) => {
+    summary[getStatus(getDaysUntilExpiry(item.expiryDate))]++;
+    (groupedByLocation[item.location] ??= []).push(item);
+  });
 
-  const processItems = (items: APIFoodItem[]) => {
-    // 1. Calcular status para cada item
-    const processedItems = items.map(item => ({
-      ...item,
-      days: getDaysUntilExpiry(item.expiryDate),
-    }));
+  const sections: StorageSectionData[] = Object.entries(groupedByLocation)
+    .map(([location, locationItems]) => {
+      const config = LOCATION_CONFIG[location] || {
+        title: location,
+        emoji: '📦',
+        cardColor: COLORS.card,
+        borderColor: COLORS.border,
+      };
 
-    // 2. Calcular STATUS_SUMMARY
-    const summary = { ok: 0, urgent: 0, expired: 0 };
-    processedItems.forEach(item => {
-      const status = getStatus(item.days);
-      summary[status]++;
-    });
-    setStatusSummary(summary);
-
-    // 3. Agrupar por location e criar STORAGE_SECTIONS
-    const groupedByLocation: Record<string, APIFoodItem[]> = {};
-    processedItems.forEach(item => {
-      if (!groupedByLocation[item.location]) {
-        groupedByLocation[item.location] = [];
-      }
-      groupedByLocation[item.location].push(item);
-    });
-
-    // 4. Criar STORAGE_SECTIONS apenas para locations com itens
-    const sections: StorageSectionData[] = Object.entries(groupedByLocation)
-      .map(([location, locationItems]) => {
-        const config = LOCATION_CONFIG[location] || { 
-          title: location, 
-          emoji: '📦', 
-          cardColor: COLORS.card, 
-          borderColor: COLORS.border 
-        };
-
-        return {
-          id: location.toLowerCase().replace(/\s+/g, '-'),
-          title: config.title,
-          emoji: config.emoji,
-          chipLabel: `${locationItems.length} item${locationItems.length !== 1 ? 'ns' : ''}`,
-          cardColor: config.cardColor,
-          borderColor: config.borderColor,
-          items: locationItems.map((item, index) => ({
-            id: `${item.id || index}`,
+      return {
+        id: location.toLowerCase().replace(/\s+/g, '-'),
+        title: config.title,
+        emoji: config.emoji,
+        chipLabel: `${locationItems.length} ${locationItems.length !== 1 ? 'itens' : 'item'}`,
+        cardColor: config.cardColor,
+        borderColor: config.borderColor,
+        items: locationItems.map((item, index) => {
+          const days = getDaysUntilExpiry(item.expiryDate);
+          return {
+            id: String(item.id),
             slot: index + 1,
             emoji: item.emoji,
             name: item.name,
-            status: getStatus(getDaysUntilExpiry(item.expiryDate)),
-            expiryProgress: Math.max(0, Math.min(1, getDaysUntilExpiry(item.expiryDate) / 15)),
-          })),
-        };
-      })
-      .sort((a, b) => b.items.length - a.items.length); // Ordena por quantidade de itens
+            status: getStatus(days),
+            expiryProgress: Math.max(0, Math.min(1, days / 15)),
+          };
+        }),
+      };
+    })
+    .sort((a, b) => b.items.length - a.items.length); // Ordena por quantidade de itens
 
-    setStorageSections(sections);
-  };
+  return { summary, sections };
+}
+
+export default function HomeScreen() {
+  const { items, loading, error, refresh } = useFoodItems();
+  const { summary, sections } = useMemo(() => buildDashboard(items), [items]);
 
   return (
-    <SafeAreaView style={styles.screen}>
+    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
       <StatusBar style="light" />
 
       <ScrollView
@@ -181,8 +133,21 @@ export default function HomeScreen() {
         contentContainerStyle={styles.scrollContent}
       >
         <Header />
-        <StatsSegmentedBar summary={statusSummary} />
-        <StorageSectionList sections={storageSections} />
+        {error && <ErrorBanner message={error} onRetry={refresh} />}
+        {loading ? (
+          <ActivityIndicator size="large" color={COLORS.primary} style={{ marginTop: 40 }} />
+        ) : (
+          <>
+            <StatsSegmentedBar summary={summary} />
+            {!error && sections.length === 0 ? (
+              <Text style={styles.emptyText}>
+                Nenhum alimento cadastrado ainda. Toque no + para adicionar.
+              </Text>
+            ) : (
+              <StorageSectionList sections={sections} />
+            )}
+          </>
+        )}
       </ScrollView>
 
       <BottomNavigation />
@@ -194,24 +159,28 @@ function Header() {
   return (
     <View style={styles.header}>
       <View style={styles.greetingBlock}>
-        <Text style={styles.greeting}>Bom dia, Carol</Text>
+        <Text style={styles.greeting}>{`${getGreeting()}, ${USER.name}`}</Text>
         <Text style={styles.title}>Seu painel de alimentos</Text>
       </View>
 
       <View style={styles.headerActions}>
-        <Pressable style={styles.streakPill}>
-          <MaterialCommunityIcons name="fire" size={14} color={COLORS.accent} />
-          <Text style={styles.streakPillText}>11 dias</Text>
-        </Pressable>
-        <Pressable style={styles.searchButton}>
-          <Ionicons name="search" size={18} color={COLORS.foreground} />
-        </Pressable>
+        <Link href="/streak" replace asChild>
+          <Pressable style={styles.streakPill}>
+            <MaterialCommunityIcons name="fire" size={14} color={COLORS.accent} />
+            <Text style={styles.streakPillText}>{STREAK_DAYS} dias</Text>
+          </Pressable>
+        </Link>
+        <Link href="/pantry" replace asChild>
+          <Pressable style={styles.searchButton} accessibilityLabel="Ver alimentos">
+            <Ionicons name="search" size={18} color={COLORS.foreground} />
+          </Pressable>
+        </Link>
       </View>
     </View>
   );
 }
 
-function StatsSegmentedBar({ summary }: { summary: typeof STATUS_SUMMARY }) {
+function StatsSegmentedBar({ summary }: { summary: StatusSummary }) {
   const total = summary.ok + summary.urgent + summary.expired;
 
   return (
@@ -252,7 +221,7 @@ function LegendItem({
   value: number;
   total: number;
 }) {
-  const percentage = Math.round((value / total) * 100);
+  const percentage = total > 0 ? Math.round((value / total) * 100) : 0;
 
   return (
     <View style={styles.legendItem}>
@@ -330,70 +299,6 @@ function FoodSlot({ item }: { item: FoodItem }) {
   );
 }
 
-function BottomNavigation() {
-  return (
-    <View style={styles.navWrapper} pointerEvents="auto">
-      <View style={styles.navBackground}>
-        {/* HOME */}
-        <Link href="/" asChild>
-          <Pressable>
-            <NavItem icon="home" label="Inicio" isActive />
-          </Pressable>
-        </Link>
-
-        {/* OFENSIVA */}
-        <Link href="/streak" asChild>
-          <Pressable>
-            <NavItem icon="flash" label="Ofensiva" />
-          </Pressable>
-        </Link>
-
-        {/* BOTÃO + ADICIONAR */}
-        <Link href="/add" asChild>
-          <Pressable style={styles.fabButton}>
-            <Ionicons name="add" size={30} color={COLORS.primaryFg} />
-          </Pressable>
-        </Link>
-
-        {/* ALIMENTOS */}
-        <Link href="/pantry" asChild>
-          <Pressable>
-            <NavItem icon="restaurant" label="Alimentos" />
-          </Pressable>
-        </Link>
-
-        {/* PERFIL */}
-        <Link href="/profile" asChild>
-          <Pressable>
-            <NavItem icon="person" label="Perfil" />
-          </Pressable>
-        </Link>
-      </View>
-    </View>
-  );
-}
-
-function NavItem({
-  icon,
-  label,
-  isActive = false,
-}: {
-  icon: keyof typeof Ionicons.glyphMap;
-  label: string;
-  isActive?: boolean;
-}) {
-  return (
-    <View style={styles.navItem}>
-      <Ionicons
-        name={icon}
-        size={19}
-        color={isActive ? COLORS.foreground : COLORS.white40}
-      />
-      <Text style={[styles.navLabel, isActive && styles.navLabelActive]}>{label}</Text>
-    </View>
-  );
-}
-
 function getStatusColor(status: FoodStatus) {
   if (status === 'ok') return COLORS.ok;
   if (status === 'urgent') return COLORS.urgent;
@@ -408,7 +313,7 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 16,
     paddingTop: 12,
-    paddingBottom: 128,
+    paddingBottom: BOTTOM_NAV_SPACE + 20,
     gap: 16,
   },
   header: {
@@ -425,14 +330,12 @@ const styles = StyleSheet.create({
     color: COLORS.white80,
     fontSize: 12,
     fontWeight: '500',
-    fontFamily: 'Nunito',
   },
   title: {
     color: COLORS.foreground,
     fontSize: 24,
     fontWeight: '900',
     lineHeight: 30,
-    fontFamily: 'Nunito',
   },
   headerActions: {
     flexDirection: 'row',
@@ -454,7 +357,6 @@ const styles = StyleSheet.create({
     color: COLORS.foreground,
     fontSize: 12,
     fontWeight: '900',
-    fontFamily: 'Nunito',
   },
   searchButton: {
     width: 36,
@@ -512,13 +414,11 @@ const styles = StyleSheet.create({
   legendText: {
     color: COLORS.white80,
     fontSize: 10,
-    fontFamily: 'Nunito',
     fontWeight: '700',
   },
   legendValue: {
     color: COLORS.foreground,
     fontSize: 10,
-    fontFamily: 'Nunito',
     fontWeight: '900',
   },
   sectionList: {
@@ -547,7 +447,6 @@ const styles = StyleSheet.create({
     color: COLORS.foreground,
     fontSize: 14,
     fontWeight: '900',
-    fontFamily: 'Nunito',
   },
   storageChip: {
     backgroundColor: COLORS.white20,
@@ -559,7 +458,6 @@ const styles = StyleSheet.create({
     color: COLORS.foreground,
     fontSize: 10,
     fontWeight: '700',
-    fontFamily: 'Nunito',
   },
   foodGrid: {
     flexDirection: 'row',
@@ -586,7 +484,6 @@ const styles = StyleSheet.create({
     color: COLORS.mutedFg,
     fontSize: 10,
     fontWeight: '500',
-    fontFamily: 'Nunito',
   },
   statusTag: {
     width: 8,
@@ -606,7 +503,6 @@ const styles = StyleSheet.create({
     color: COLORS.foreground,
     fontSize: 10,
     fontWeight: '900',
-    fontFamily: 'Nunito',
     textAlign: 'center',
   },
   expiryTrack: {
@@ -619,60 +515,10 @@ const styles = StyleSheet.create({
     height: '100%',
     borderRadius: 999,
   },
-  navWrapper: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 10,
-    alignItems: 'center',
-    zIndex: 1000,
-    pointerEvents: 'box-none',
-  },
-  navBackground: {
-    width: '93%',
-    minHeight: 72,
-    borderRadius: 24,
-    backgroundColor: COLORS.navBg,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-end',
-    zIndex: 1001,
-    pointerEvents: 'auto',
-  },
-  navItem: {
-    alignItems: 'center',
-    gap: 4,
-    minWidth: 54,
-    pointerEvents: 'auto',
-  },
-  navLabel: {
-    color: COLORS.white40,
-    fontSize: 10,
-    fontWeight: '700',
-    fontFamily: 'Nunito',
-  },
-  navLabelActive: {
-    color: COLORS.foreground,
-  },
-  fabButton: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
-    backgroundColor: COLORS.primary,
-    borderWidth: 2,
-    borderColor: 'rgba(247,249,249,0.30)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: -26,
-    shadowColor: '#000000',
-    shadowOpacity: 0.32,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 10,
-    pointerEvents: 'auto',
+  emptyText: {
+    color: COLORS.mutedFg,
+    fontSize: 13,
+    textAlign: 'center',
+    marginTop: 24,
   },
 });

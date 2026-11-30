@@ -1,19 +1,25 @@
+import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
 import { useRouter } from 'expo-router';
 import { ArrowLeft, Calendar, Plus } from 'lucide-react-native';
 import { useState } from 'react';
 import {
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
-  Alert,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
-const API_BASE_URL = 'http://192.168.0.125:8000';
+import { createItem } from '@/lib/api';
+import { addDays, toISODate } from '@/lib/expiry';
+
 const COLORS = {
   background: '#1C2833',
   card: '#243342',
@@ -27,145 +33,176 @@ const COLORS = {
   success: '#82E0AA',
 };
 
-const CATEGORIES = [
-  'Frutas🍎',
-  'Laticínios🥛',
-  'Carnes🍗',
-  'Bebidas☕',
-  'Grãos🌾',
-  'Snacks🍪',
-  'Outros📦',
+type Option = { label: string; emoji: string };
+
+const CATEGORIES: Option[] = [
+  { label: 'Frutas', emoji: '🍎' },
+  { label: 'Laticínios', emoji: '🥛' },
+  { label: 'Carnes', emoji: '🍗' },
+  { label: 'Bebidas', emoji: '☕' },
+  { label: 'Grãos', emoji: '🌾' },
+  { label: 'Snacks', emoji: '🍪' },
+  { label: 'Outros', emoji: '📦' },
 ];
 
-const LOCATIONS = [
-  'Geladeira🧊',
-  'Freezer❄️',
-  'Fruteira🍑',
-  'Armário🚪',
-  'Despensa📦',
+const LOCATIONS: Option[] = [
+  { label: 'Geladeira', emoji: '🧊' },
+  { label: 'Freezer', emoji: '❄️' },
+  { label: 'Fruteira', emoji: '🍑' },
+  { label: 'Armário', emoji: '🚪' },
+  { label: 'Despensa', emoji: '🧺' },
 ];
 
 const UNITS = ['g', 'kg', 'ml', 'l', 'un', 'lata', 'pct'];
 
+/** Atalhos de validade (em dias a partir de hoje). */
+const QUICK_DAYS = [3, 7, 15, 30];
+
+/** Emoji específico pelo nome do alimento; se não achar, usa o da categoria. */
+const FOOD_EMOJIS: [string, string][] = [
+  ['banana', '🍌'], ['maca', '🍎'], ['pera', '🍐'], ['uva', '🍇'], ['laranja', '🍊'],
+  ['limao', '🍋'], ['morango', '🍓'], ['abacaxi', '🍍'], ['melancia', '🍉'], ['manga', '🥭'],
+  ['tomate', '🍅'], ['cenoura', '🥕'], ['batata', '🥔'], ['alface', '🥬'], ['brocolis', '🥦'],
+  ['cebola', '🧅'], ['alho', '🧄'], ['milho', '🌽'], ['leite', '🥛'], ['queijo', '🧀'],
+  ['iogurte', '🥛'], ['manteiga', '🧈'], ['ovo', '🥚'], ['frango', '🍗'], ['carne', '🥩'],
+  ['bacon', '🥓'], ['peixe', '🐟'], ['camarao', '🦐'], ['pao', '🍞'], ['arroz', '🍚'],
+  ['macarrao', '🍝'], ['feijao', '🫘'], ['cafe', '☕'], ['suco', '🧃'], ['refrigerante', '🥤'],
+  ['cerveja', '🍺'], ['vinho', '🍷'], ['agua', '💧'], ['chocolate', '🍫'], ['biscoito', '🍪'],
+  ['bolacha', '🍪'], ['bolo', '🍰'], ['sanduiche', '🥪'], ['pizza', '🍕'], ['mel', '🍯'],
+];
+
+function pickEmoji(foodName: string, category: Option): string {
+  const normalized = foodName
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const words = normalized.split(/\s+/);
+  const match = FOOD_EMOJIS.find(([key]) => words.some((w) => w.startsWith(key)));
+  return match ? match[1] : category.emoji;
+}
+
 export default function AddScreen() {
   const router = useRouter();
   const [foodName, setFoodName] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
-  const [selectedLocation, setSelectedLocation] = useState<string | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<Option | null>(null);
+  const [selectedLocation, setSelectedLocation] = useState<Option | null>(null);
   const [quantity, setQuantity] = useState('');
   const [selectedUnit, setSelectedUnit] = useState('un');
-  const [selectedDate, setSelectedDate] = useState(new Date());
+  const [selectedDate, setSelectedDate] = useState(() => addDays(new Date(), 7));
   const [showSuccess, setShowSuccess] = useState(false);
   const [showUnitPicker, setShowUnitPicker] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  const resetForm = () => {
+    setFoodName('');
+    setSelectedCategory(null);
+    setSelectedLocation(null);
+    setQuantity('');
+    setSelectedUnit('un');
+    setSelectedDate(addDays(new Date(), 7));
+  };
 
   const handleAdd = async () => {
-    if (!foodName || !selectedCategory || !selectedLocation || !quantity || !selectedDate) {
-      Alert.alert('Erro', 'Preencha todos os campos');
+    if (submitting) return; // evita envio duplicado com toques repetidos
+
+    const name = foodName.trim();
+    const parsedQuantity = parseFloat(quantity.replace(',', '.'));
+
+    if (!name || !selectedCategory || !selectedLocation || !quantity) {
+      Alert.alert('Campos obrigatórios', 'Preencha todos os campos.');
+      return;
+    }
+    if (!Number.isFinite(parsedQuantity) || parsedQuantity <= 0) {
+      Alert.alert('Quantidade inválida', 'Informe uma quantidade maior que zero.');
       return;
     }
 
+    setSubmitting(true);
     try {
-      const categoryName = selectedCategory.split('🍎')[0].split('🥛')[0].split('🍗')[0].split('☕')[0].split('🌾')[0].split('🍪')[0].split('📦')[0].trim();
-      const locationName = selectedLocation.split('🧊')[0].split('❄️')[0].split('🍑')[0].split('🚪')[0].split('📦')[0].trim();
-      const emoji = selectedCategory.match(/[\p{Emoji}]/gu)?.[0] || '📦';
-
-      const payload = {
-        name: foodName,
-        category: categoryName,
-        location: locationName,
-        quantity: parseFloat(quantity),
+      await createItem({
+        name,
+        category: selectedCategory.label,
+        location: selectedLocation.label,
+        quantity: parsedQuantity,
         unit: selectedUnit,
-        expiryDate: selectedDate.toISOString().split('T')[0],
-        emoji: emoji,
-      };
-
-      const response = await fetch(`${API_BASE_URL}/items`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
+        expiryDate: toISODate(selectedDate),
+        emoji: pickEmoji(name, selectedCategory),
       });
-
-      if (response.ok) {
-        setShowSuccess(true);
-        setTimeout(() => {
-          setShowSuccess(false);
-          setFoodName('');
-          setSelectedCategory(null);
-          setSelectedLocation(null);
-          setQuantity('');
-          setSelectedUnit('un');
-          setSelectedDate(new Date());
-        }, 2000);
-      } else {
-        Alert.alert('Erro', 'Falha ao adicionar alimento');
-      }
+      resetForm();
+      setShowSuccess(true);
+      setTimeout(() => setShowSuccess(false), 2000);
     } catch (error) {
-      Alert.alert('Erro', 'Erro ao conectar com o servidor');
-      console.error(error);
+      Alert.alert(
+        'Não foi possível adicionar',
+        error instanceof Error ? error.message : 'Erro ao conectar com o servidor'
+      );
+    } finally {
+      setSubmitting(false);
     }
   };
 
   return (
     <SafeAreaView style={styles.screen}>
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}>
-        <ScreenHeader onBackPress={() => router.back()} />
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}>
+          <ScreenHeader onBackPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} />
 
-        {showSuccess && <SuccessBanner />}
+          {showSuccess && <SuccessBanner />}
 
-        <View style={styles.section}>
-          <LabeledInput
-            label="Nome do alimento"
-            placeholder="Ex: Maçã, Frango..."
-            value={foodName}
-            onChangeText={setFoodName}
-          />
-        </View>
+          <View style={styles.section}>
+            <LabeledInput
+              label="Nome do alimento"
+              placeholder="Ex: Maçã, Frango..."
+              value={foodName}
+              onChangeText={setFoodName}
+            />
+          </View>
 
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>Categoria</Text>
-          <CategoryGrid
-            categories={CATEGORIES}
-            selected={selectedCategory}
-            onSelect={setSelectedCategory}
-          />
-        </View>
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>Categoria</Text>
+            <CategoryGrid
+              categories={CATEGORIES}
+              selected={selectedCategory}
+              onSelect={setSelectedCategory}
+            />
+          </View>
 
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>Local de Armazenamento</Text>
-          <LocationChips
-            locations={LOCATIONS}
-            selected={selectedLocation}
-            onSelect={setSelectedLocation}
-          />
-        </View>
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>Local de Armazenamento</Text>
+            <LocationChips
+              locations={LOCATIONS}
+              selected={selectedLocation}
+              onSelect={setSelectedLocation}
+            />
+          </View>
 
-        <View style={styles.section}>
-          <QuantityUnitRow
-            quantity={quantity}
-            onQuantityChange={setQuantity}
-            unit={selectedUnit}
-            onUnitPress={() => setShowUnitPicker(true)}
-          />
-        </View>
+          <View style={styles.section}>
+            <QuantityUnitRow
+              quantity={quantity}
+              onQuantityChange={setQuantity}
+              unit={selectedUnit}
+              onUnitPress={() => setShowUnitPicker(true)}
+            />
+          </View>
 
-        <View style={styles.section}>
-          <DateInput
-            date={selectedDate}
-            onDateChange={setSelectedDate}
-          />
-        </View>
+          <View style={styles.section}>
+            <DateInput date={selectedDate} onDateChange={setSelectedDate} />
+          </View>
 
-        <View style={styles.section}>
-          <PrimaryButton
-            label="Adicionar à Dispensa"
-            onPress={handleAdd}
-          />
-        </View>
-      </ScrollView>
+          <View style={styles.section}>
+            <PrimaryButton
+              label="Adicionar à Dispensa"
+              onPress={handleAdd}
+              loading={submitting}
+            />
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
 
       <UnitPickerModal
         visible={showUnitPicker}
@@ -224,9 +261,9 @@ function LabeledInput({ label, placeholder, value, onChangeText }: LabeledInputP
 }
 
 interface CategoryGridProps {
-  categories: string[];
-  selected: string | null;
-  onSelect: (category: string) => void;
+  categories: Option[];
+  selected: Option | null;
+  onSelect: (category: Option) => void;
 }
 
 function CategoryGrid({ categories, selected, onSelect }: CategoryGridProps) {
@@ -234,13 +271,16 @@ function CategoryGrid({ categories, selected, onSelect }: CategoryGridProps) {
     <View style={styles.categoryGrid}>
       {categories.map((category) => (
         <Pressable
-          key={category}
+          key={category.label}
           style={[
             styles.categoryChip,
-            selected === category && styles.categoryChipSelected,
+            selected?.label === category.label && styles.categoryChipSelected,
           ]}
           onPress={() => onSelect(category)}>
-          <Text style={styles.categoryChipText}>{category}</Text>
+          <Text style={styles.categoryChipEmoji}>{category.emoji}</Text>
+          <Text style={styles.categoryChipText} numberOfLines={1}>
+            {category.label}
+          </Text>
         </Pressable>
       ))}
     </View>
@@ -248,9 +288,9 @@ function CategoryGrid({ categories, selected, onSelect }: CategoryGridProps) {
 }
 
 interface LocationChipsProps {
-  locations: string[];
-  selected: string | null;
-  onSelect: (location: string) => void;
+  locations: Option[];
+  selected: Option | null;
+  onSelect: (location: Option) => void;
 }
 
 function LocationChips({ locations, selected, onSelect }: LocationChipsProps) {
@@ -261,13 +301,15 @@ function LocationChips({ locations, selected, onSelect }: LocationChipsProps) {
       style={styles.locationChipsScroll}>
       {locations.map((location) => (
         <Pressable
-          key={location}
+          key={location.label}
           style={[
             styles.locationChip,
-            selected === location && styles.locationChipSelected,
+            selected?.label === location.label && styles.locationChipSelected,
           ]}
           onPress={() => onSelect(location)}>
-          <Text style={styles.locationChipText}>{location}</Text>
+          <Text style={styles.locationChipText}>
+            {location.emoji} {location.label}
+          </Text>
         </Pressable>
       ))}
     </ScrollView>
@@ -313,21 +355,55 @@ interface DateInputProps {
 }
 
 function DateInput({ date, onDateChange }: DateInputProps) {
-  const handlePress = () => {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 7);
-    onDateChange(tomorrow);
+  const [showPicker, setShowPicker] = useState(false);
+  const today = addDays(new Date(), 0);
+  const selectedIso = toISODate(date);
+
+  const handleChange = (event: DateTimePickerEvent, value?: Date) => {
+    // No Android o seletor é um diálogo: fecha após escolher/cancelar
+    if (Platform.OS === 'android') setShowPicker(false);
+    if (event.type === 'set' && value) onDateChange(value);
   };
 
   return (
     <View>
-      <Text style={styles.label}>Data de Expiração</Text>
-      <Pressable style={styles.dateButton} onPress={handlePress}>
+      <Text style={styles.label}>Data de Validade</Text>
+      <Pressable
+        style={styles.dateButton}
+        onPress={() => setShowPicker((open) => !open)}
+        disabled={Platform.OS === 'web'}>
         <Calendar size={20} color={COLORS.primary} />
-        <Text style={styles.dateButtonText}>
-          {date.toLocaleDateString('pt-BR')}
-        </Text>
+        <Text style={styles.dateButtonText}>{date.toLocaleDateString('pt-BR')}</Text>
+        {Platform.OS !== 'web' && (
+          <Text style={styles.dateButtonHint}>{showPicker ? 'Fechar' : 'Alterar'}</Text>
+        )}
       </Pressable>
+
+      <View style={styles.quickDaysRow}>
+        {QUICK_DAYS.map((days) => {
+          const option = addDays(today, days);
+          const isSelected = toISODate(option) === selectedIso;
+          return (
+            <Pressable
+              key={days}
+              style={[styles.quickDayChip, isSelected && styles.quickDayChipSelected]}
+              onPress={() => onDateChange(option)}>
+              <Text style={styles.quickDayText}>+{days} dias</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {showPicker && Platform.OS !== 'web' && (
+        <DateTimePicker
+          value={date}
+          mode="date"
+          display={Platform.OS === 'ios' ? 'inline' : 'default'}
+          locale="pt-BR"
+          themeVariant="dark"
+          onChange={handleChange}
+        />
+      )}
     </View>
   );
 }
@@ -335,13 +411,21 @@ function DateInput({ date, onDateChange }: DateInputProps) {
 interface PrimaryButtonProps {
   label: string;
   onPress: () => void;
+  loading?: boolean;
 }
 
-function PrimaryButton({ label, onPress }: PrimaryButtonProps) {
+function PrimaryButton({ label, onPress, loading = false }: PrimaryButtonProps) {
   return (
-    <Pressable style={styles.primaryButton} onPress={onPress}>
-      <Plus size={20} color={COLORS.primaryFg} />
-      <Text style={styles.primaryButtonText}>{label}</Text>
+    <Pressable
+      style={[styles.primaryButton, loading && { opacity: 0.6 }]}
+      onPress={onPress}
+      disabled={loading}>
+      {loading ? (
+        <ActivityIndicator color={COLORS.primaryFg} />
+      ) : (
+        <Plus size={20} color={COLORS.primaryFg} />
+      )}
+      <Text style={styles.primaryButtonText}>{loading ? 'Salvando...' : label}</Text>
     </Pressable>
   );
 }
@@ -468,6 +552,10 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primary,
     borderColor: COLORS.primary,
   },
+  categoryChipEmoji: {
+    fontSize: 18,
+    marginBottom: 2,
+  },
   categoryChipText: {
     fontSize: 12,
     color: COLORS.foreground,
@@ -537,9 +625,38 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   dateButtonText: {
+    flex: 1,
     fontSize: 14,
     color: COLORS.foreground,
     fontWeight: '500',
+  },
+  dateButtonHint: {
+    fontSize: 12,
+    color: COLORS.primary,
+    fontWeight: '700',
+  },
+  quickDaysRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 8,
+  },
+  quickDayChip: {
+    backgroundColor: COLORS.card,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+  },
+  quickDayChipSelected: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  quickDayText: {
+    fontSize: 12,
+    color: COLORS.foreground,
+    fontWeight: '600',
   },
   primaryButton: {
     backgroundColor: COLORS.primary,

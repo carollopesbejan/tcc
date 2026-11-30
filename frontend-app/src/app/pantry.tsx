@@ -1,9 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { SafeAreaView, View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator } from 'react-native';
+import React, { useState } from 'react';
+import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import Animated, { FadeInDown, LinearTransition } from 'react-native-reanimated';
-import { Leaf, CheckCircle2, AlertTriangle, PackageOpen } from 'lucide-react-native';
+import { Leaf, CheckCircle2, AlertTriangle, PackageOpen, Trash2 } from 'lucide-react-native';
 
-// Baseado no nosso Design System[cite: 1]
+import { BOTTOM_NAV_SPACE, BottomNavigation } from '@/components/bottom-navigation';
+import { ErrorBanner } from '@/components/error-banner';
+import { useFoodItems } from '@/hooks/use-food-items';
+import { FoodItem, deleteItem } from '@/lib/api';
+import { getDaysUntilExpiry } from '@/lib/expiry';
+
 const COLORS = {
   background: '#1C2833',
   card: '#243342',
@@ -13,33 +19,11 @@ const COLORS = {
   border: 'rgba(232,236,239,0.08)',
 };
 
-// 🔴 COLOQUE SUA URL DO CODESPACES AQUI (Sem a barra / no final)
-const API_BASE_URL = 'http://192.168.0.125:8000';
-
 // --- TIPOS ---
-type FoodItem = {
-  id: number
-  name: string;
-  category: string;
-  location: string;
-  quantity: number;
-  unit: string;
-  expiryDate: string;
-  emoji: string;
-};
-
 type FilterType = 'all' | 'ok' | 'warning' | 'urgent' | 'expired';
 type StatusType = 'ok' | 'warning' | 'urgent' | 'expired';
 
 // --- HELPERS ---
-const getDaysUntilExpiry = (dateString: string) => {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const expiry = new Date(dateString);
-  const diffTime = expiry.getTime() - today.getTime();
-  return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-};
-
 const getStatus = (days: number): StatusType => {
   if (days < 0) return 'expired';
   if (days <= 3) return 'urgent';
@@ -56,24 +40,28 @@ const getStatusConfig = (days: number) => {
 };
 
 export default function PantryScreen() {
-  const [items, setItems] = useState<FoodItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { items, loading, error, refresh } = useFoodItems();
   const [filter, setFilter] = useState<FilterType>('all');
 
-  useEffect(() => {
-    fetchItems();
-  }, []);
+  const confirmDelete = (item: FoodItem) => {
+    const remove = async () => {
+      try {
+        await deleteItem(item.id);
+        refresh();
+      } catch (err) {
+        Alert.alert('Erro', err instanceof Error ? err.message : 'Não foi possível excluir');
+      }
+    };
 
-  const fetchItems = async () => {
-    try {
-      const response = await fetch(`${API_BASE_URL}/items`);
-      const data = await response.json();
-      setItems(data);
-    } catch (error) {
-      console.error("Erro ao buscar itens:", error);
-    } finally {
-      setLoading(false);
+    // Alert com botões não funciona no navegador; lá usamos confirm()
+    if (Platform.OS === 'web') {
+      if (window.confirm(`Remover "${item.name}" da dispensa?`)) remove();
+      return;
     }
+    Alert.alert('Remover alimento', `Remover "${item.name}" da dispensa?`, [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Remover', style: 'destructive', onPress: remove },
+    ]);
   };
 
   // Contadores dinâmicos
@@ -91,7 +79,7 @@ export default function PantryScreen() {
     .sort((a, b) => getDaysUntilExpiry(a.expiryDate) - getDaysUntilExpiry(b.expiryDate));
 
   return (
-    <SafeAreaView style={styles.screen}>
+    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
       <View style={styles.header}>
         <Text style={styles.title}>Alimentos</Text>
         <Text style={styles.subtitle}>{counts.all} itens na dispensa</Text>
@@ -107,11 +95,17 @@ export default function PantryScreen() {
         </ScrollView>
       </View>
 
+      {error && (
+        <View style={styles.errorWrapper}>
+          <ErrorBanner message={error} onRetry={refresh} />
+        </View>
+      )}
+
       {loading ? (
         <View style={styles.centerLayout}>
           <ActivityIndicator size="large" color="#3A7D5E" />
         </View>
-      ) : filteredItems.length === 0 ? (
+      ) : filteredItems.length === 0 && !error ? (
         <EmptyState filter={filter} />
       ) : (
         <Animated.FlatList
@@ -119,9 +113,11 @@ export default function PantryScreen() {
           keyExtractor={item => String(item.id)}
           contentContainerStyle={styles.listContent}
           itemLayoutAnimation={LinearTransition.springify()}
-          renderItem={({ item }) => <FoodListRow item={item} />}
+          renderItem={({ item }) => <FoodListRow item={item} onDelete={confirmDelete} />}
         />
       )}
+
+      <BottomNavigation />
     </SafeAreaView>
   );
 }
@@ -141,7 +137,7 @@ function FilterChip({ label, count, isActive, color, onPress }: any) {
   );
 }
 
-function FoodListRow({ item }: { item: FoodItem }) {
+function FoodListRow({ item, onDelete }: { item: FoodItem; onDelete: (item: FoodItem) => void }) {
   const days = getDaysUntilExpiry(item.expiryDate);
   const config = getStatusConfig(days);
 
@@ -163,6 +159,14 @@ function FoodListRow({ item }: { item: FoodItem }) {
       <View style={[styles.statusBadge, { backgroundColor: config.bg }]}>
         <Text style={[styles.statusBadgeText, { color: config.color }]}>{config.label}</Text>
       </View>
+
+      <Pressable
+        onPress={() => onDelete(item)}
+        hitSlop={10}
+        style={styles.deleteButton}
+        accessibilityLabel={`Remover ${item.name}`}>
+        <Trash2 size={18} color={COLORS.mutedFg} />
+      </Pressable>
     </Animated.View>
   );
 }
@@ -192,6 +196,14 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.background,
   },
+  errorWrapper: {
+    paddingHorizontal: 16,
+    paddingBottom: 8,
+  },
+  deleteButton: {
+    marginLeft: 8,
+    padding: 4,
+  },
   header: {
     paddingHorizontal: 16,
     paddingTop: 24,
@@ -201,12 +213,10 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: '900',
     color: COLORS.foreground,
-    fontFamily: 'Nunito',
   },
   subtitle: {
     fontSize: 14,
     color: COLORS.mutedFg,
-    fontFamily: 'Nunito',
     marginTop: 4,
   },
   filtersWrapper: {
@@ -231,7 +241,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: COLORS.mutedFg,
-    fontFamily: 'Nunito',
   },
   filterChipCount: {
     fontSize: 12,
@@ -242,7 +251,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingHorizontal: 16,
-    paddingBottom: 100, // Espaço para a BottomNav
+    paddingBottom: BOTTOM_NAV_SPACE, // Espaço para a BottomNav
     gap: 8,
   },
   foodRow: {
@@ -273,7 +282,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     color: COLORS.foreground,
-    fontFamily: 'Nunito',
   },
   metaRow: {
     flexDirection: 'row',
@@ -284,7 +292,6 @@ const styles = StyleSheet.create({
   metaText: {
     fontSize: 10,
     color: COLORS.mutedFg,
-    fontFamily: 'Nunito',
   },
   metaDot: {
     fontSize: 10,
@@ -298,25 +305,22 @@ const styles = StyleSheet.create({
   statusBadgeText: {
     fontSize: 11,
     fontWeight: '900',
-    fontFamily: 'Nunito',
   },
   centerLayout: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingBottom: 100, // compensar BottomNav
+    paddingBottom: BOTTOM_NAV_SPACE, // compensar BottomNav
   },
   emptyTitle: {
     fontSize: 18,
     fontWeight: '800',
     color: COLORS.foreground,
     marginTop: 16,
-    fontFamily: 'Nunito',
   },
   emptyDesc: {
     fontSize: 14,
     color: COLORS.mutedFg,
     marginTop: 8,
-    fontFamily: 'Nunito',
   }
 });
